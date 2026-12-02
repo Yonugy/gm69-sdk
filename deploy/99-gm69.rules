@@ -1,0 +1,4 @@
+# /etc/udev/rules.d/99-gm69.rules
+# Stable /dev/gm69 symlink regardless of ttyACM numbering.
+# Find your IDs with: udevadm info -a -n /dev/ttyACM0 | grep -E 'idVendor|idProduct'
+SUBSYSTEM=="tty", ATTRS{idVendor}=="xxxx", ATTRS{idProduct}=="yyyy", SYMLINK+="gm69", GROUP="dialout", MODE="0660", TAG+="systemd"
