@@ -6,7 +6,7 @@ class GM69Error(Exception):
 
 
 class ConnectionError(GM69Error):  # noqa: A001 - intentionally scoped to the SDK
-    """The serial port / bridge socket could not be opened or was lost."""
+    """The serial port could not be opened or was lost."""
 
 
 class TimeoutError(GM69Error):  # noqa: A001

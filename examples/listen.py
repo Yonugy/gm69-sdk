@@ -1,11 +1,11 @@
-"""Print every barcode. Works with Scanner or RemoteScanner."""
+"""Print every barcode. Usage: python listen.py /dev/ttyACM0"""
 import sys
 import time
 
-from gm69 import RemoteScanner, Scanner
+from gm69 import Scanner
 
 target = sys.argv[1] if len(sys.argv) > 1 else "/dev/ttyACM0"
-scanner = RemoteScanner(target[5:]) if target.startswith("unix:") else Scanner(target)
+scanner = Scanner(target)
 
 with scanner as s:
     s.on_scan(lambda r: print(f"{time.strftime('%X')}  {r.text!r}"))

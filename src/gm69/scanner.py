@@ -163,7 +163,7 @@ class Scanner:
         self.write_register(R.REG_RESTORE, bytes([R.RESTORE_FACTORY]))
 
     def get_settings(self) -> dict:
-        """Snapshot of common settings, handy for UIs and the bridge."""
+        """Snapshot of common settings as a plain dict."""
         flags = self.read_register(R.REG_FLAGS)[0]
         f = lambda shift, mask: (flags >> shift) & mask  # noqa: E731
         return {
