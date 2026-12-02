@@ -1,7 +1,8 @@
 # gm69-sdk
 
 Python SDK for the **GM69 barcode scanner** (USB virtual COM / UART).
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design.
+See [docs/API.md](docs/API.md) for the full API reference and
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design.
 
 ## Setting up the SDK in a new Python app
 
@@ -135,6 +136,8 @@ with Scanner("/dev/ttyACM0") as s:
 ```
 
 ### API
+
+Summary below; full parameter types and descriptions are in [docs/API.md](docs/API.md).
 
 | Method | Purpose |
 |---|---|
