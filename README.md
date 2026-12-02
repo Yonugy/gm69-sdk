@@ -3,11 +3,118 @@
 Python SDK for the **GM69 barcode scanner** (USB virtual COM / UART).
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design.
 
-## Install
+## Setting up the SDK in a new Python app
+
+Requirements: Linux, Python 3.8+, `git`, and a GM69 connected over USB.
+
+### 1. Create the project and a virtual environment
 
 ```bash
-pip install .            # or: pip install -e .[dev]  (for development)
+mkdir my-scanner-app && cd my-scanner-app
+python3 -m venv .venv
+source .venv/bin/activate
 ```
+
+### 2. Install the SDK
+
+Install straight from GitHub (this also installs `pyserial`):
+
+```bash
+pip install "gm69 @ git+https://github.com/Yonugy/gm69-sdk.git@main"
+```
+
+To pin it so the rest of your team gets the same version, add this line to your app's `requirements.txt`:
+
+```
+gm69 @ git+https://github.com/Yonugy/gm69-sdk.git@main
+```
+
+Then anyone can install it with `pip install -r requirements.txt`. Replace `@main` with a
+tag or commit hash if you want a fixed version.
+
+*Working on the SDK at the same time?* Clone it next to your app and install it in
+editable mode instead, so changes to the SDK apply immediately:
+
+```bash
+git clone https://github.com/Yonugy/gm69-sdk.git ../gm69-sdk
+pip install -e ../gm69-sdk
+```
+
+### 3. Prepare the scanner and the serial port (one time per machine)
+
+1. **Put the GM69 in USB virtual COM mode.** Out of the box it may act as a USB keyboard.
+   Scan the "USB virtual COM" setup barcode from the GM69 manual.
+2. **Find the port:** plug it in and run `ls /dev/ttyACM*` (usually `/dev/ttyACM0`).
+3. **Allow your user to open it:** run `sudo usermod -aG dialout $USER`, then log out and back in.
+4. **If commands time out**, ModemManager may be holding the port:
+   `sudo systemctl stop ModemManager` (or uninstall it).
+5. *Optional:* get a stable `/dev/gm69` name that doesn't change between reboots by
+   copying `deploy/99-gm69.rules` from this repo to `/etc/udev/rules.d/`, filling in your
+   scanner's vendor and product IDs, then running `sudo udevadm control --reload && sudo udevadm trigger`.
+
+### 4. Check that the SDK can talk to the scanner
+
+```bash
+python -c "from gm69 import Scanner; s = Scanner('/dev/ttyACM0').open(); print(s.get_settings()); s.close()"
+```
+
+You should see a dict such as `{'scan_mode': 'manual', 'lighting': 'normal', ...}`.
+
+### 5. Write your app
+
+Create `app.py`:
+
+```python
+import os
+from gm69 import Scanner, ScanMode, GM69Error
+
+PORT = os.environ.get("GM69_PORT", "/dev/ttyACM0")
+
+
+def main():
+    try:
+        with Scanner(PORT) as scanner:
+            scanner.set_scan_mode(ScanMode.COMMAND)
+            scanner.set_read_timeout(5)
+
+            input("Press Enter to scan...")
+            scanner.trigger_scan()
+            result = scanner.read_barcode(timeout=6)
+            print("Barcode:", result.text if result else "(nothing read)")
+    except GM69Error as e:
+        print("Scanner error:", e)
+
+
+if __name__ == "__main__":
+    main()
+```
+
+Run it with `python app.py`.
+
+### 6. Test your app without the scanner
+
+`SimulatedGM69` behaves like a GM69, so you can run your app's tests on any machine,
+including CI. Pass it to `Scanner` in place of the port:
+
+```python
+# test_app.py   (pip install pytest, then run: pytest)
+from gm69 import Scanner, ScanMode
+from gm69.transport import SimulatedGM69
+
+
+def test_scan():
+    sim = SimulatedGM69(b"9555123456789")     # barcode returned by trigger_scan()
+    with Scanner(transport=sim) as scanner:
+        scanner.set_scan_mode(ScanMode.COMMAND)
+        scanner.trigger_scan()
+        assert scanner.read_barcode(timeout=2).text == "9555123456789"
+
+        sim.inject(b"ANOTHER123\r\n")          # simulate a manual scan
+        assert scanner.read_barcode(timeout=2).text == "ANOTHER123"
+```
+
+To make your own code easy to test this way, have it accept a `Scanner` object
+instead of creating one from a hard-coded port.
 
 ## Usage
 
@@ -60,9 +167,12 @@ deploy/99-gm69.rules     optional udev rule for a stable /dev/gm69 name
 tests/                   pytest suite (no hardware needed)
 ```
 
-## Tests
+## Developing the SDK itself
 
 ```bash
+git clone https://github.com/Yonugy/gm69-sdk.git && cd gm69-sdk
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e '.[dev]'
 pytest
 ```
 
