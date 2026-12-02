@@ -15,6 +15,8 @@ class SerialTransport(Transport):
 
         try:
             self._ser = serial.Serial(self.port, self.baudrate, timeout=0.05, write_timeout=1.0)
+            self._ser.dtr = True   # some USB CDC devices only transmit while DTR is asserted
+            self._ser.rts = True
             self._ser.reset_input_buffer()
         except (serial.SerialException, OSError) as e:
             raise ConnectionError(f"cannot open {self.port}: {e}") from e
@@ -43,7 +45,10 @@ class SerialTransport(Transport):
         if not self.is_open:
             raise ConnectionError("port not open")
         try:
-            self._ser.timeout = timeout
+            # Only touch the timeout when it changes: on Windows every assignment
+            # reconfigures the whole port, which disrupts concurrent writes.
+            if self._ser.timeout != timeout:
+                self._ser.timeout = timeout
             first = self._ser.read(1)
             if not first:
                 return b""

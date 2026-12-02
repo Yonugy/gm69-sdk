@@ -188,7 +188,9 @@ class Scanner:
         with self._cmd_lock:  # one command in flight at a time
             while not self._responses.empty():
                 self._responses.get_nowait()
-            self._t.write(cmd.encode(self.use_crc))
+            frame = cmd.encode(self.use_crc)
+            log.debug("TX %s", frame.hex(" "))
+            self._t.write(frame)
             try:
                 rsp = self._responses.get(timeout=self.timeout)
             except queue.Empty:
@@ -211,6 +213,7 @@ class Scanner:
                 return
             try:
                 if chunk:
+                    log.debug("RX %s", chunk.hex(" "))
                     idle = 0.0
                     msgs = self._parser.feed(chunk)
                 else:
@@ -220,6 +223,7 @@ class Scanner:
                 log.warning("dropping bad data: %s", e)
                 continue
             for m in msgs:
+                log.debug("parsed %r", m)
                 if isinstance(m, Response):
                     self._responses.put(m)
                 else:
