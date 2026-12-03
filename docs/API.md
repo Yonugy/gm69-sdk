@@ -1,21 +1,21 @@
 # GM69 SDK – API Reference
 
-Version 0.1.0 · Python 3.8+ · depends on `pyserial`
+Version 0.2.0 · Python 3.8+ · depends on `pyserial` · protocol: Zebra SSI
 
 ```python
-from gm69 import Scanner, ScanMode, LightingMode, AimingMode, ScanResult, GM69Error
+from gm69 import (Scanner, ScannerSettings, ScanResult,
+                  ReadMode, LightMode, Volume, Sensitivity, DuplicateFilter, BaudRate, Symbology,
+                  GM69Error)
 ```
 
-Everything listed under **Public API** can be imported straight from `gm69`. The
-**Advanced** section covers internal modules for testing and extending the SDK.
+Everything listed under sections 1–4 can be imported straight from `gm69`. Sections 5 and 6 cover
+internal modules for testing and extending the SDK.
 
-> **Hardware status.** Receiving barcodes (`read_barcode`, `on_scan`) is confirmed working
-> with a real GM69 on Windows (COM3, 9600 baud). The **configuration functions**
-> (everything that sends a command: `set_*`, `get_*`, `trigger_scan`, `save_settings`,
-> `factory_reset`, `read_register`, `write_register`, `update_bits`) are **not yet
-> confirmed** on real hardware: the test unit did not answer the command format. These
-> functions are marked ⚠ below. They raise `TimeoutError` until the command format is
-> confirmed against the GM69 manual.
+> **Hardware status.** Receiving barcodes is confirmed on a real GM69 (Windows, COM3,
+> 9600 baud). The SSI commands are byte-for-byte identical to the YonuKiosk C app's (all 62
+> setting frames and both settings requests were compared against its C frame builder). They
+> have only been tested against the simulator and a fake scanner on a pseudo-terminal, not
+> yet on a real GM69 from Python.
 
 ---
 
@@ -25,16 +25,19 @@ Everything listed under **Public API** can be imported straight from `gm69`. The
    - [Constructor](#11-constructor)
    - [Connection](#12-connection)
    - [Receiving barcodes](#13-receiving-barcodes)
-   - [Configuration](#14-configuration)
-   - [Low-level register access](#15-low-level-register-access)
-   - [Attributes](#16-attributes)
-2. [ScanResult](#2-scanresult)
-3. [Enums](#3-enums)
-4. [Exceptions](#4-exceptions)
-5. [Advanced: transports](#5-advanced-transports)
-6. [Advanced: protocol](#6-advanced-protocol)
-7. [Logging](#7-logging)
-8. [Threading notes](#8-threading-notes)
+   - [Reading settings](#14-reading-settings)
+   - [Changing settings](#15-changing-settings)
+   - [Touch screen (host) mode](#16-touch-screen-host-mode)
+   - [Low level](#17-low-level)
+   - [Attributes](#18-attributes)
+2. [ScannerSettings](#2-scannersettings)
+3. [ScanResult](#3-scanresult)
+4. [Enums](#4-enums)
+5. [Exceptions](#5-exceptions)
+6. [Advanced: transports](#6-advanced-transports)
+7. [Advanced: protocol](#7-advanced-protocol)
+8. [Logging](#8-logging)
+9. [Threading notes](#9-threading-notes)
 
 ---
 
@@ -42,425 +45,391 @@ Everything listed under **Public API** can be imported straight from `gm69`. The
 
 `class gm69.Scanner`
 
-The main class. It opens the serial port and starts a background thread that receives
-barcodes and command replies.
+The main class. It opens the serial port and starts a background thread that receives barcodes
+and the scanner's replies.
 
 ### 1.1 Constructor
 
 ```python
-Scanner(port=None, *, baudrate=9600, transport=None, timeout=1.0, use_crc=True, idle_flush=0.1)
+Scanner(port=None, *, baudrate=9600, transport=None, timeout=1.0, idle_flush=0.1)
 ```
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `port` | `str` or `None` | `None` | Serial port name. Windows: `"COM3"`. Linux: `"/dev/ttyACM0"`. Required unless `transport` is given. |
-| `baudrate` | `int` | `9600` | Baud rate. Must match the scanner's setting when using a UART or USB-to-serial adapter. Ignored by USB virtual COM ports. |
-| `transport` | `Transport` or `None` | `None` | Use this byte transport instead of opening `port`, for example `SimulatedGM69()` for tests. If given, `port` and `baudrate` are ignored. |
-| `timeout` | `float` | `1.0` | Seconds to wait for the scanner to reply to a command before raising `TimeoutError`. |
-| `use_crc` | `bool` | `True` | `True`: send a real CRC-16 checksum with each command. `False`: send `AB CD`, which tells the scanner to skip the checksum check. |
-| `idle_flush` | `float` | `0.1` | Seconds of silence after which received bytes count as a complete barcode. Only matters if the scanner is set to send no CR/LF after each barcode. |
+| `port` | `str` or `None` | `None` | Serial port. Windows `"COM3"`, Linux `"/dev/ttyACM0"`. Required unless `transport` is given. |
+| `baudrate` | `int` | `9600` | Must match the scanner (GM69 factory setting: 9600, 8N1). |
+| `transport` | `Transport` or `None` | `None` | Use this instead of opening `port`, e.g. `SimulatedGM69()` for tests. |
+| `timeout` | `float` | `1.0` | Seconds to wait for the scanner's ACK or reply to a command. |
+| `idle_flush` | `float` | `0.1` | Seconds of silence after which received bytes count as a complete barcode (only matters if the scanner sends no CR/LF after a barcode). |
 
 **Raises:** `ValueError` if neither `port` nor `transport` is given.
 
 Creating a `Scanner` does **not** open the port. Call `open()` or use a `with` block.
 
-```python
-scanner = Scanner("COM3")
-scanner = Scanner("/dev/ttyUSB0", baudrate=115200)
-scanner = Scanner(transport=SimulatedGM69())
-```
-
 ---
 
 ### 1.2 Connection
 
-#### `open() -> Scanner`
-
-Opens the port and starts the background reader thread. Returns the scanner itself, so you
-can write `s = Scanner("COM3").open()`.
-
-**Raises:** `ConnectionError` if the port doesn't exist or is in use by another program.
-
-#### `close() -> None`
-
-Stops the reader thread and closes the port. Safe to call more than once.
-
-#### `is_open -> bool` *(property)*
-
-`True` while the port is open and the reader thread is running. Becomes `False` after
-`close()` or after the device is unplugged.
-
-#### Context manager
-
-`with Scanner(...) as s:` calls `open()` on entry and `close()` on exit, even if an
-exception is raised. This is the recommended way to use the class.
-
-```python
-with Scanner("COM3") as s:
-    ...
-```
+| Member | Returns | Description |
+|---|---|---|
+| `open()` | `Scanner` | Opens the port and starts the reader thread. Raises `ConnectionError` if the port is missing or in use. |
+| `close()` | `None` | Stops the reader thread and closes the port. Safe to call more than once. |
+| `is_open` *(property)* | `bool` | `True` while the port is open and the reader runs. `False` after `close()` or an unplug. |
+| `ping(timeout=1.0)` | `bool` | `True` if the scanner answers a small request. Never raises. Use it to detect a silent scanner. |
+| `with Scanner(...) as s:` | | Calls `open()` on entry and `close()` on exit. Recommended. |
 
 ---
 
 ### 1.3 Receiving barcodes
 
-Barcodes are received in every scan mode: when the trigger button is pressed, in
-continuous mode, or after `trigger_scan()`. There are two ways to get them, and you can use
-both at once.
+Barcodes arrive in every read mode. Use either style, or both.
 
 #### `read_barcode(timeout=None) -> ScanResult | None`
-
-Waits for the next barcode and returns it.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `timeout` | `float` or `None` | `None` | Maximum seconds to wait. `None` waits forever. |
 
-**Returns:** a [`ScanResult`](#2-scanresult), or `None` if `timeout` passed with no barcode.
-
-Barcodes are buffered: up to 256 unread barcodes are kept, and the oldest is dropped
-when the buffer is full.
-
-```python
-result = s.read_barcode(timeout=5)
-if result:
-    print(result.text)
-```
+Returns the next [`ScanResult`](#3-scanresult), or `None` on timeout. Up to 256 unread barcodes
+are buffered; the oldest is dropped when the buffer is full.
 
 #### `on_scan(callback) -> Callable[[], None]`
 
-Registers a function to be called for every barcode.
-
 | Parameter | Type | Description |
 |---|---|---|
-| `callback` | `Callable[[ScanResult], None]` | Called with each `ScanResult`. Runs on the background reader thread. |
+| `callback` | `Callable[[ScanResult], None]` | Called for every barcode, on the reader thread. |
 
-**Returns:** a function with no parameters. Call it to unregister the callback.
-
-Exceptions raised inside the callback are logged and ignored, so they can't stop the
-reader thread. Keep callbacks short. See [Threading notes](#8-threading-notes).
-
-```python
-stop = s.on_scan(lambda r: print("got", r.text))
-...
-stop()   # stop receiving callbacks
-```
+Returns a function with no parameters; call it to unregister. Exceptions raised in the callback
+are logged and ignored.
 
 #### `on_disconnect(callback) -> None`
 
-Registers a function to be called if the connection is lost, for example when the USB
-cable is unplugged.
-
 | Parameter | Type | Description |
 |---|---|---|
-| `callback` | `Callable[[Exception], None]` | Called once with the error that ended the connection. Runs on the reader thread. |
+| `callback` | `Callable[[Exception], None]` | Called once if the connection is lost (USB unplugged). |
 
-After a disconnect, `is_open` is `False`. To reconnect, call `close()` and then `open()`.
+After a disconnect, `is_open` is `False`. To reconnect, call `close()` then `open()`.
 
 ---
 
-### 1.4 Configuration
+### 1.4 Reading settings
 
-⚠ All functions in this section send commands to the scanner. They are not yet confirmed on
-real hardware; see [Hardware status](#gm69-sdk--api-reference).
+#### `read_settings(timeout=None) -> ScannerSettings`
 
-Unless noted otherwise, every function here can raise:
+Asks the scanner for its current settings (SSI `PARAM_REQUEST`, two frames).
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `timeout` | `float` or `None` | `None` | Seconds to wait for each reply. `None` uses `Scanner.timeout`. |
+
+**Returns:** a [`ScannerSettings`](#2-scannersettings). Settings the scanner doesn't report stay `None`.
+**Raises:** `TimeoutError` if the scanner reports nothing at all.
+
+```python
+s = scanner.read_settings()
+print(s.read_mode, s.volume)          # ReadMode.CONTINUOUS Volume.HIGH
+print(s.known())                      # dict of the settings that were reported
+```
+
+---
+
+### 1.5 Changing settings
+
+Every change is **permanent**: the scanner keeps it after power-off. No separate save step is needed.
+
+**Return value of every `set_*` method** (`bool`):
+
+| Value | Meaning |
+|---|---|
+| `True` | The scanner acknowledged the change (SSI ACK). |
+| `False` | The command was sent but the scanner didn't answer within `timeout`. The change was probably applied, but it isn't confirmed. |
+
+**Raises** (all `set_*` methods):
 
 | Exception | When |
 |---|---|
-| `ConnectionError` | The scanner isn't open, or the connection was lost. |
-| `TimeoutError` | The scanner didn't reply within `timeout` seconds. |
-| `CommandError` | The scanner replied but rejected the command. |
+| `ValueError` | The value isn't one of the allowed choices. |
+| `CommandError` | The scanner rejected the change (SSI NAK). |
+| `ConnectionError` | The scanner isn't open. |
 
-Settings changed with `set_*` are lost when the scanner loses power, unless you call
-`save_settings()` afterwards.
+#### Scan
 
-#### Scan mode
-
-| Function | Parameters | Returns | Description |
+| Method | Parameter | Allowed values | Description |
 |---|---|---|---|
-| `set_scan_mode(mode)` | `mode: ScanMode` | `None` | Sets what starts a scan. See [`ScanMode`](#scanmode). |
-| `get_scan_mode()` | – | `ScanMode` | Returns the current scan mode. |
+| `set_read_mode(mode)` | `ReadMode` | see [ReadMode](#readmode) | What starts a scan. |
+| `set_duplicate_filter(value)` | `DuplicateFilter` | see [DuplicateFilter](#duplicatefilter) | How long the same code is ignored after it was read. |
+| `set_scan_timeout(seconds)` | `int` | `3`, `5`, `10`, `20`, `0` (never) | How long the scanner keeps trying to read one code. |
+| `set_pause_between_reads(seconds)` | `float` | `0`–`25.5`, steps of `0.1` | Continuous mode: rest time before looking for the next code. |
+| `set_sensitivity(value)` | `Sensitivity` | `HIGH`, `MEDIUM`, `LOW` | Auto-sense mode: how easily something in front starts a scan. |
+| `set_autosense_wait(seconds)` | `float` | `0.3`, `0.5`, `1.0` (any `0`–`25.5`) | Auto-sense mode: how long the code must be still before reading. |
+| `set_symbology(symbology, enabled)` | `Symbology`, `bool` | | Turn a barcode type group on or off. |
 
-```python
-s.set_scan_mode(ScanMode.COMMAND)
-```
+#### Lights
 
-#### Lighting (illumination LED)
-
-| Function | Parameters | Returns | Description |
-|---|---|---|---|
-| `set_lighting(mode)` | `mode: LightingMode` | `None` | Sets when the illumination light is on. See [`LightingMode`](#lightingmode). |
-| `get_lighting()` | – | `LightingMode` | Returns the current lighting mode. |
-
-#### Aiming (aiming light)
-
-| Function | Parameters | Returns | Description |
-|---|---|---|---|
-| `set_aiming(mode)` | `mode: AimingMode` | `None` | Sets when the aiming light is on. See [`AimingMode`](#aimingmode). |
-| `get_aiming()` | – | `AimingMode` | Returns the current aiming mode. |
-
-#### Buzzer and LED
-
-| Function | Parameters | Returns | Description |
-|---|---|---|---|
-| `set_buzzer(enabled)` | `enabled: bool` | `None` | `True`: beep after a successful read. `False`: silent. |
-| `get_buzzer()` | – | `bool` | `True` if the buzzer is enabled. |
-| `set_led(enabled)` | `enabled: bool` | `None` | `True`: flash the indicator LED after a successful read. |
-| `get_led()` | – | `bool` | `True` if the indicator LED is enabled. |
-
-#### Read timeout
-
-| Function | Parameters | Returns | Description |
-|---|---|---|---|
-| `set_read_timeout(seconds)` | `seconds: float` | `None` | How long a single scan attempt lasts before the scanner gives up. Range `0`–`25.5`, in steps of `0.1`. `0` means no time limit. |
-| `get_read_timeout()` | – | `float` | Current read timeout in seconds. |
-
-**Also raises:** `ValueError` if `seconds` is outside `0`–`25.5`.
-
-#### Actions
-
-| Function | Parameters | Returns | Description |
-|---|---|---|---|
-| `trigger_scan()` | – | `None` | Starts one scan attempt, like pressing the trigger. Only works in `ScanMode.COMMAND`. The barcode arrives through `read_barcode()` / `on_scan()`. |
-| `save_settings()` | – | `None` | Saves the current settings to the scanner's flash memory so they survive a power cycle. |
-| `factory_reset()` | – | `None` | Restores the scanner's factory default settings. |
-
-#### All settings at once
-
-#### `get_settings() -> dict`
-
-Reads the common settings and returns them as a dictionary:
-
-| Key | Type | Example |
+| Method | Parameter | Description |
 |---|---|---|
-| `"scan_mode"` | `str` | `"command"` (lowercase `ScanMode` name) |
-| `"lighting"` | `str` | `"normal"` |
-| `"aiming"` | `str` | `"always_on"` |
-| `"buzzer"` | `bool` | `True` |
-| `"led"` | `bool` | `True` |
-| `"read_timeout"` | `float` | `5.0` |
+| `set_illumination(mode)` | `LightMode` | Illumination LED: `AUTO` (only while reading), `ON`, `OFF`. |
+| `set_aiming(mode)` | `LightMode` | Red aiming line: `AUTO`, `ON`, `OFF`. |
+| `set_aimer_blink(enabled)` | `bool` | Blink the aiming light. Has no effect when aiming is `OFF`. |
+| `set_good_read_led(enabled)` | `bool` | Light that flashes after a successful read. |
 
----
+#### Sound
 
-### 1.5 Low-level register access
+| Method | Parameter | Description |
+|---|---|---|
+| `set_volume(volume)` | `Volume` | `LOW`, `MEDIUM`, `HIGH`. |
+| `set_good_read_beep(enabled)` | `bool` | Beep after each successful read. |
+| `set_power_on_beep(enabled)` | `bool` | Beep when the scanner switches on. |
+| `set_mute(muted)` | `bool` | Silent mode: all scanner sounds off. The other sound settings are kept for when you unmute. |
 
-⚠ Not yet confirmed on real hardware.
+#### System
 
-The scanner's settings are stored in numbered registers ("zone bits" in the GM69 manual).
-Use these functions for settings that the SDK doesn't wrap yet. Register addresses
-come from the GM69 manual; the ones the SDK uses are in `gm69.protocol.registers`.
+| Method | Parameter | Description |
+|---|---|---|
+| `set_baud_rate(baud)` | `BaudRate` | Changes the scanner's baud rate, then switches this side of the connection to match. If the scanner can't use that speed, the connection is lost until you switch back. |
+| `set_setup_barcodes(enabled)` | `bool` | Whether the scanner reacts to setup barcodes from the manual. Turn off so customers can't change settings. |
+| `factory_reset()` | – | Restores factory settings (continuous mode, 9600 baud), then turns the CR LF terminator back on, which the SDK needs to separate barcodes. Returns `bool` like the `set_*` methods. |
 
-| Function | Parameters | Returns | Description |
+#### Generic
+
+| Method | Parameters | Returns | Description |
 |---|---|---|---|
-| `read_register(address, count=1)` | `address: int` (0x0000–0xFFFF), `count: int` (1–255) | `bytes` | Reads `count` consecutive registers starting at `address`. |
-| `write_register(address, data)` | `address: int`, `data: bytes` (1–255 bytes) | `None` | Writes `data` to consecutive registers starting at `address`. |
-| `update_bits(address, mask, value)` | `address: int`, `mask: int` (0–255), `value: int` (0–255) | `None` | Changes only the bits set in `mask` and leaves the others unchanged: reads the register, applies `(old & ~mask) \| (value & mask)`, and writes it back only if it changed. |
-
-**Raises:** the same exceptions as [Configuration](#14-configuration), plus `ValueError`
-if `data` is empty or longer than 255 bytes.
+| `apply(name, value)` | `name: str` (a [`ScannerSettings`](#2-scannersettings) field), `value` | `bool` | Same as the matching `set_*` method. Useful for table-driven UIs: `scanner.apply("volume", Volume.LOW)`. Raises `ValueError` for an unknown name. |
+| `apply_settings(settings)` | `settings: ScannerSettings` | `dict[str, bool]` | Sends every known (non-`None`) value except `baud_rate`. Returns `{name: confirmed}`. |
 
 ```python
-raw = s.read_register(0x0000)           # b'\xc0'
-s.write_register(0x0006, bytes([50]))   # read timeout 5.0 s
-s.update_bits(0x0000, 0b0000_0011, 2)   # set the two lowest bits to 10 (continuous mode)
+scanner.set_read_mode(ReadMode.HOST)
+scanner.set_symbology(Symbology.QR, False)
+ok = scanner.set_volume(Volume.LOW)
+if not ok:
+    print("sent, but the scanner didn't confirm")
 ```
 
 ---
 
-### 1.6 Attributes
+### 1.6 Touch screen (host) mode
+
+With `ReadMode.HOST`, the scanner only reads when the app tells it to.
+
+| Method | Returns | Description |
+|---|---|---|
+| `start_decode()` | `bool` | Start reading (SSI `START_DECODE`, `04 E4 04 00 FF 14`). The scanner stops by itself after a successful read or when the scan timeout runs out. |
+| `stop_decode()` | `bool` | Stop reading (`04 E5 04 00 FF 13`). |
+
+Both send a wake byte first, because the scanner may be asleep between reads. They return `True` if
+the scanner acknowledged the command.
+
+---
+
+### 1.7 Low level
+
+For parameters the SDK doesn't wrap yet. Parameter numbers are in the GM69 manual, Appendix 6.
+
+| Method | Parameters | Returns | Description |
+|---|---|---|---|
+| `send_param(param, value, permanent=True)` | `param: Param`, `value: int` (0–255), `permanent: bool` | `bool` | Send one `PARAM_SEND`. `True` = ACK, `False` = no answer; raises `CommandError` on NAK. With `permanent=False` the change is lost at power-off. |
+| `request_params(params, timeout=None)` | `params: Iterable[Param]`, `timeout: float` | `dict[Param, int]` | Ask for current values. Returns the values the scanner reported (may be fewer than asked for). |
+
+```python
+from gm69.protocol import Param
+scanner.send_param(Param(0x8A), 0x04)                   # read mode = continuous
+scanner.request_params([Param(0x0C, prefix=0xF2)])      # {Param(F2 0C): 0}
+```
+
+---
+
+### 1.8 Attributes
 
 | Attribute | Type | Description |
 |---|---|---|
-| `timeout` | `float` | Command reply timeout in seconds. Can be changed at any time. |
-| `use_crc` | `bool` | Whether commands carry a real CRC. Can be changed at any time. |
+| `timeout` | `float` | Reply timeout in seconds. Can be changed at any time. |
+| `last_activity` | `float` | `time.monotonic()` of the last byte received. Useful for "scanner is quiet" checks. |
 
 ---
 
-## 2. ScanResult
+## 2. ScannerSettings
+
+`class gm69.ScannerSettings` *(dataclass)*
+
+A snapshot of the scanner's settings, returned by `read_settings()`. Every field is `None` when
+unknown.
+
+| Field | Type | Values |
+|---|---|---|
+| `read_mode` | `ReadMode` | |
+| `duplicate_filter` | `DuplicateFilter` | |
+| `scan_timeout` | `int` | `3`, `5`, `10`, `20`, `0` = never |
+| `pause_between_reads` | `float` | seconds |
+| `sensitivity` | `Sensitivity` | |
+| `autosense_wait` | `float` | seconds |
+| `codes_1d`, `codes_qr`, `codes_datamatrix`, `codes_pdf417` | `bool` | barcode types on/off |
+| `illumination`, `aiming` | `LightMode` | |
+| `aimer_blink`, `good_read_led` | `bool` | |
+| `volume` | `Volume` | |
+| `good_read_beep`, `power_on_beep`, `mute` | `bool` | |
+| `baud_rate` | `BaudRate` | |
+| `setup_barcodes` | `bool` | |
+
+| Method | Returns | Description |
+|---|---|---|
+| `known()` | `dict[str, Any]` | Only the fields that aren't `None`. |
+
+---
+
+## 3. ScanResult
 
 `class gm69.ScanResult` *(frozen dataclass)*
-
-One barcode received from the scanner.
 
 | Field / property | Type | Description |
 |---|---|---|
 | `data` | `bytes` | Raw barcode bytes, without the trailing CR/LF. |
-| `timestamp` | `float` | When the barcode was received, as a Unix timestamp (`time.time()`). |
-| `text` | `str` *(property)* | `data` decoded as UTF-8. Invalid bytes are replaced with `�`. |
-
-```python
-r = s.read_barcode()
-r.text        # '6942833782767'
-r.data        # b'6942833782767'
-r.timestamp   # 1764654498.12
-```
+| `timestamp` | `float` | When it was received (`time.time()`). |
+| `text` | `str` *(property)* | `data` decoded as UTF-8 (invalid bytes become `�`). |
 
 ---
 
-## 3. Enums
+## 4. Enums
 
-All three are `IntEnum`s, so members compare equal to their numeric value.
+All are standard `Enum`s. Use the members, e.g. `ReadMode.CONTINUOUS`.
 
-### `ScanMode`
+### ReadMode
 
-What starts a scan.
+| Member | Description |
+|---|---|
+| `TRIGGER` | Press the trigger once to read one code. |
+| `HOLD` | Keeps scanning while the trigger is held down. |
+| `CONTINUOUS` | Always scanning. Factory default. |
+| `AUTO_SENSE` | Starts when something is held in front of the scanner. |
+| `HOST` | The app starts/stops reading with `start_decode()` / `stop_decode()` ("touch screen" mode). |
 
-| Member | Value | Description |
-|---|---|---|
-| `ScanMode.MANUAL` | `0` | Scans while the scanner's hardware trigger button is pressed. |
-| `ScanMode.COMMAND` | `1` | Scans when the app calls `trigger_scan()`. |
-| `ScanMode.CONTINUOUS` | `2` | Scans all the time. |
-| `ScanMode.SENSING` | `3` | Starts scanning automatically when the scanner detects a change in front of it. |
+### LightMode
 
-### `LightingMode`
+`AUTO` (on only while reading), `ON` (always on), `OFF` (always off).
 
-| Member | Value | Description |
-|---|---|---|
-| `LightingMode.NORMAL` | `0` | Light is on only while scanning. |
-| `LightingMode.ALWAYS_ON` | `1` | Light is always on. |
-| `LightingMode.OFF` | `2` | Light is always off. |
+### Volume
 
-### `AimingMode`
+`LOW`, `MEDIUM`, `HIGH`.
 
-| Member | Value | Description |
-|---|---|---|
-| `AimingMode.NORMAL` | `0` | Aiming light is on only while scanning. |
-| `AimingMode.ALWAYS_ON` | `1` | Aiming light is always on. |
-| `AimingMode.OFF` | `2` | Aiming light is always off. |
+### Sensitivity
+
+`HIGH`, `MEDIUM`, `LOW`.
+
+### DuplicateFilter
+
+| Member | Description |
+|---|---|
+| `OFF` | Every read is reported, even repeats. |
+| `HALF_SECOND`, `ONE_SECOND`, `THREE_SECONDS`, `FIVE_SECONDS`, `SEVEN_SECONDS` | The same code is ignored for that long after it is read. |
+| `ONCE` | A code is reported once, then ignored until a different code is read. |
+
+### BaudRate
+
+`B9600`, `B19200`, `B38400`, `B57600`, `B115200`. `.value` is the number, e.g. `BaudRate.B9600.value == 9600`.
+
+### Symbology
+
+| Member | Covers |
+|---|---|
+| `CODE_1D` | EAN, UPC, Code 128, Code 39 and other 1D codes |
+| `QR` | QR Code |
+| `DATA_MATRIX` | Data Matrix |
+| `PDF417` | PDF417 |
 
 ---
 
-## 4. Exceptions
-
-Every SDK error is a subclass of `GM69Error`, so `except GM69Error` catches all of them.
+## 5. Exceptions
 
 ```
 GM69Error
 ├── ConnectionError   port missing, in use, or connection lost
-├── TimeoutError      scanner did not reply to a command in time
-├── ProtocolError     reply was malformed or had a bad CRC
-└── CommandError      scanner replied but rejected the command
+├── TimeoutError      scanner did not answer a request (read_settings)
+├── ProtocolError     malformed data (handled internally; rarely seen)
+└── CommandError      scanner rejected a command (NAK)
 ```
 
-| Exception | Raised by | Typical cause and fix |
-|---|---|---|
-| `gm69.ConnectionError` | `open()`, any command | Wrong port name; another program (vendor tool, PuTTY, serial monitor) has the port open; USB unplugged; on Linux, user not in the `dialout` group. |
-| `gm69.TimeoutError` | any command | Scanner didn't answer. Possible causes: wrong baud rate (UART adapters only), commands disabled on the scanner, or a different command format. |
-| `gm69.ProtocolError` | internal | Corrupted data on the line. The reader logs it and keeps running, so applications rarely see it. |
-| `gm69.CommandError` | any command | The scanner rejected the address or value. |
+| Exception | Typical cause and fix |
+|---|---|
+| `gm69.ConnectionError` | Wrong port name, another program has the port open, USB unplugged, or on Linux the user isn't in the `dialout` group. |
+| `gm69.TimeoutError` | The scanner didn't answer: wrong baud rate, scanner without power, or a cable problem. |
+| `gm69.CommandError` | The scanner doesn't accept that parameter or value. |
 
-> `gm69.ConnectionError` and `gm69.TimeoutError` are **not** the Python built-ins with the
-> same names. Import them from `gm69`, or catch `GM69Error`.
-
-```python
-from gm69 import Scanner, GM69Error, TimeoutError
-
-try:
-    with Scanner("COM3") as s:
-        s.set_buzzer(False)
-except TimeoutError:
-    print("scanner did not answer")
-except GM69Error as e:
-    print("scanner problem:", e)
-```
+> `gm69.ConnectionError` and `gm69.TimeoutError` are **not** Python's built-ins with the same
+> names. Import them from `gm69`, or catch `GM69Error`.
 
 ---
 
-## 5. Advanced: transports
+## 6. Advanced: transports
 
 `from gm69.transport import Transport, SerialTransport, SimulatedGM69`
 
-A transport moves raw bytes. `Scanner` uses `SerialTransport` unless you give it another one.
-
 ### `SerialTransport(port, baudrate=9600)`
 
-The default transport. Uses pyserial, with DTR and RTS turned on when the port opens.
-
-| Parameter | Type | Default | Description |
-|---|---|---|---|
-| `port` | `str` | – | Port name, such as `"COM3"` or `"/dev/ttyACM0"`. |
-| `baudrate` | `int` | `9600` | Baud rate. |
+The default transport (pyserial, 8N1). Turns DTR/RTS on where the port supports it.
 
 ### `SimulatedGM69(sim_barcode=b"SIM-0001")`
 
-An in-memory fake scanner for tests and for developing without hardware. It stores
-registers, answers commands, and sends `sim_barcode` when `trigger_scan()` is called.
+An in-memory GM69 that speaks SSI: it stores parameters, ACKs changes, answers requests and
+handles `START_DECODE`.
 
-| Parameter / member | Type | Description |
+| Member | Type | Description |
 |---|---|---|
-| `sim_barcode` | `bytes` | Barcode sent in response to `trigger_scan()`. Can be changed at any time. |
-| `inject(raw)` | `raw: bytes` → `None` | Pretends the scanner sent `raw`. Include the terminator for a barcode, for example `sim.inject(b"12345\r\n")`. |
-| `registers` | `dict[int, int]` | Current register values, keyed by address. Unset addresses read as `0`. |
-| `saved` | `dict[int, int]` | Snapshot of `registers` from the last `save_settings()`. |
-| `written` | `list[bytes]` | Every command frame the SDK sent, for assertions in tests. |
+| `scan(text)` | `str -> None` | Pretend a barcode was read. |
+| `inject(raw)` | `bytes -> None` | Pretend the scanner sent these raw bytes. |
+| `sim_barcode` | `bytes` | Barcode sent after `start_decode()` in `HOST` mode. |
+| `params` | `dict[Param, int]` | Current parameter values. |
+| `silent` | `bool` | `True`: ignore all commands, like a scanner that stopped answering. |
+| `ack_params` | `bool` | `False`: apply changes without sending ACK. |
+| `received` | `list[bytes]` | Every frame received from the host, for test assertions. |
+| `baudrate` | `int` | Last baud rate set by the host. |
 
-Initial state: LED on, buzzer on, lighting and aiming `NORMAL`, scan mode `MANUAL`.
-
-```python
-from gm69 import Scanner
-from gm69.transport import SimulatedGM69
-
-sim = SimulatedGM69(b"TEST123")
-with Scanner(transport=sim) as s:
-    s.trigger_scan()
-    assert s.read_barcode(2).text == "TEST123"
-```
+For testing through a real serial port without hardware, `tools/fake_scanner.py` runs the same
+simulator on a pseudo-terminal (Linux/macOS).
 
 ### `Transport` (abstract base class)
 
-Subclass this to support another connection type, such as TCP or Bluetooth.
+Subclass it for another connection type (TCP, Bluetooth...).
 
-| Method | Signature | Must do |
-|---|---|---|
-| `open` | `() -> None` | Open the connection. Raise `gm69.ConnectionError` on failure. |
-| `close` | `() -> None` | Close the connection. Must be safe to call more than once. |
-| `is_open` | property `-> bool` | Report whether the connection is open. |
-| `write` | `(data: bytes) -> None` | Send all of `data`. Raise `gm69.ConnectionError` if the connection is lost. |
-| `read` | `(max_bytes: int, timeout: float) -> bytes` | Return up to `max_bytes`. Return `b""` if nothing arrives within `timeout` seconds. Raise `gm69.ConnectionError` if the connection is lost. |
-
----
-
-## 6. Advanced: protocol
-
-`from gm69.protocol import Command, CmdType, Response, StreamParser, crc16_ccitt, registers`
-
-These modules contain no I/O and are mainly useful for tests and debugging.
-
-| Name | Signature | Description |
-|---|---|---|
-| `Command.read` | `(address: int, count: int = 1) -> Command` | Builds a read-register command. |
-| `Command.write` | `(address: int, data: bytes) -> Command` | Builds a write-register command. |
-| `Command.save` | `() -> Command` | Builds a save-to-flash command. |
-| `Command.encode` | `(use_crc: bool = True) -> bytes` | Returns the bytes to send, such as `7e 00 07 01 00 00 01 01 41`. |
-| `Command.decode` | `(frame: bytes) -> Command` | Parses a command frame. Raises `ProtocolError` if it's invalid. |
-| `CmdType` | `IntEnum` | `READ = 0x07`, `WRITE = 0x08`, `SAVE = 0x09`. |
-| `Response` | dataclass `(status: int, data: bytes)` | A reply from the scanner. `.ok` is `True` when `status == 0`. `.encode()` returns the frame bytes. |
-| `StreamParser` | `(terminators: bytes = b"\r\n")` | Splits incoming bytes into `Response` and `ScanResult` objects. `.feed(chunk)` returns a list of the complete messages so far. `.flush()` returns any pending bytes as a barcode. |
-| `crc16_ccitt` | `(data: bytes) -> int` | CRC-16/XMODEM checksum used in command frames. |
-| `registers` | module | Register addresses and bit positions used by `Scanner`. If your firmware differs, change them here. |
-
-Frame formats:
-
-```
-command : 7E 00 | type | len | addr_hi addr_lo | data[len] | crc_hi crc_lo
-reply   : 02 00 | status | len | data[len] | crc_hi crc_lo
-barcode : raw bytes + CR and/or LF
-```
-
----
-
-## 7. Logging
-
-The SDK logs through Python's standard `logging` module, under the logger name `gm69`.
-
-| Level | What is logged |
+| Method | Must do |
 |---|---|
-| `DEBUG` | Every byte sent (`TX ...`) and received (`RX ...`), and each parsed message. |
-| `WARNING` | Corrupted data that was dropped, and disconnects. |
-| `ERROR` | Exceptions raised inside your `on_scan` callbacks. |
+| `open()` | Open; raise `gm69.ConnectionError` on failure. |
+| `close()` | Close; safe to call twice. |
+| `is_open` *(property)* | Report whether it is open. |
+| `write(data: bytes)` | Send all bytes; raise `gm69.ConnectionError` if lost. |
+| `read(max_bytes: int, timeout: float) -> bytes` | Return up to `max_bytes`, or `b""` on timeout; raise `gm69.ConnectionError` if lost. |
+| `set_baudrate(baudrate: int)` | Optional: change the line speed. |
 
-To see the raw traffic while troubleshooting:
+---
+
+## 7. Advanced: protocol
+
+`from gm69.protocol import ssi, params, Param, Frame, Opcode, StreamParser`
+
+| Name | Description |
+|---|---|
+| `Param(number, prefix=0)` | A parameter address. `prefix` is `0xF0`–`0xF3` for extended parameters. |
+| `params` | The parameter table, e.g. `params.READ_MODE`, `params.MUTE`. The only place parameter numbers live. |
+| `ssi.param_send(param, value, permanent=True) -> bytes` | `[len] C6 04 08 00 [prefix] param value [chk]` |
+| `ssi.param_request(params) -> bytes` | `[len] C7 04 00 [params] [chk]` |
+| `ssi.start_decode()`, `ssi.stop_decode()`, `ssi.ack()` | Fixed 6-byte commands. |
+| `ssi.checksum(data) -> bytes` | Two's complement of the 16-bit byte sum, big-endian. |
+| `ssi.decode_frame(raw) -> Frame` | Parse and check one message. Raises `ProtocolError`. |
+| `Frame` | `opcode`, `source`, `status`, `payload`, `is_ack`, `is_nak`, `param_values()`. |
+| `Opcode` | `PARAM_SEND`, `PARAM_REQUEST`, `CMD_ACK`, `CMD_NAK`, `START_DECODE`, `STOP_DECODE`. |
+| `StreamParser` | Splits the serial byte stream into `Frame`s and `ScanResult`s. |
+
+### Adding a setting
+
+1. Add its parameter to `gm69/protocol/params.py`.
+2. Add a field to `ScannerSettings` in `gm69/settings.py`.
+3. Add one line to `SETTINGS` in the same file (`_enum`, `_switch`, `_choice` or `_tenths`).
+4. Optional: add a `set_xxx()` method to `Scanner`. `apply("xxx", value)` already works.
+
+---
+
+## 8. Logging
+
+Logger name `gm69`. At `DEBUG`, every frame sent (`TX ...`) and every chunk received
+(`RX ...`) is logged.
 
 ```python
 import logging
@@ -469,15 +438,13 @@ logging.basicConfig(level=logging.DEBUG, format="%(name)s %(message)s")
 
 ---
 
-## 8. Threading notes
+## 9. Threading notes
 
-- `open()` starts one background reader thread. `close()` stops it.
-- All `Scanner` methods are thread-safe. Only one command is sent at a time; other
-  threads calling methods wait their turn.
-- `on_scan` and `on_disconnect` callbacks run **on the reader thread**:
-  - keep them short, because barcodes and command replies aren't processed while a callback runs
-  - don't call configuration methods (`set_*`, `get_*`, ...) from inside a callback,
-    because they wait for a reply that only the same thread can deliver, so they'll time out
-  - to update a GUI (Tkinter, PyQt and similar), pass the result to the GUI thread, for
-    example with `queue.Queue`, `root.after()` or a Qt signal
-- `read_barcode()` can be called from any thread.
+- `open()` starts one reader thread; `close()` stops it.
+- All `Scanner` methods are thread-safe; one command is sent at a time.
+- `on_scan` / `on_disconnect` callbacks run **on the reader thread**:
+  - keep them short
+  - don't call `set_*` / `read_settings()` from inside one; they wait for a reply that only the
+    reader thread can deliver, so they would time out
+  - for GUIs, hand results to the GUI thread (see `examples/kiosk_app/scanner_service.py`, which
+    runs the scanner on a worker thread and passes events to Tkinter through a queue)

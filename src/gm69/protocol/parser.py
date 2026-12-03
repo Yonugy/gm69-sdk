@@ -1,14 +1,14 @@
-"""Splits the raw serial byte stream into command Responses and barcode ScanResults.
+"""Splits the raw serial byte stream into SSI messages and barcodes.
 
-The scanner shares one serial line for both: replies to our commands start with
-``02 00``; anything else is barcode data terminated by CR/LF (or by an idle gap,
-see ``flush()``).
+The scanner shares one serial line for both: barcodes are plain bytes ending in
+CR/LF; SSI messages (ACK, NAK, setting values) are binary frames. A frame is only
+looked for at the start of a message, never in the middle of a barcode.
 """
 import time
 from dataclasses import dataclass, field
 from typing import List, Union
 
-from .frame import RSP_HEADER, NO_CRC, Response, crc16_ccitt
+from . import ssi
 from ..exceptions import ProtocolError
 
 MAX_BARCODE = 4096
@@ -24,7 +24,7 @@ class ScanResult:
         return self.data.decode("utf-8", errors="replace")
 
 
-Message = Union[Response, ScanResult]
+Message = Union[ssi.Frame, ScanResult]
 
 
 class StreamParser:
@@ -36,44 +36,45 @@ class StreamParser:
         self._buf.extend(chunk)
         out: List[Message] = []
         while self._buf:
-            if self._buf[0] in self._terms:          # stray terminators
+            if self._buf[0] in self._terms:            # stray CR/LF between messages
                 del self._buf[0]
                 continue
-            if self._buf[0] == RSP_HEADER[0]:
-                if len(self._buf) < 2:
-                    break
-                if self._buf[1] == RSP_HEADER[1]:
-                    msg = self._take_response()
-                    if msg is None:
-                        break                       # incomplete frame, wait
-                    out.append(msg)
-                    continue
-            msg = self._take_barcode()
-            if msg is None:
+            frame = self._try_frame()
+            if frame == "wait":
                 break
-            out.append(msg)
+            if frame is not None:
+                out.append(frame)
+                continue
+            barcode = self._take_barcode()
+            if barcode is None:
+                break
+            out.append(barcode)
         return out
 
     def flush(self) -> List[Message]:
-        """Emit pending non-response bytes as a barcode (call after an idle gap)."""
-        if self._buf and not self._buf.startswith(RSP_HEADER):
-            data = bytes(self._buf)
-            self._buf.clear()
-            return [ScanResult(data)]
-        return []
+        """Emit whatever is pending as a barcode (call after an idle gap)."""
+        if not self._buf:
+            return []
+        data = bytes(self._buf)
+        self._buf.clear()
+        return [ScanResult(data)]
 
-    def _take_response(self):
-        if len(self._buf) < 4:
+    def _try_frame(self):
+        """Return a Frame, None (not a frame) or "wait" (maybe a frame, need more bytes)."""
+        buf = self._buf
+        if len(buf) < 2:
+            return "wait" if 0x04 <= buf[0] <= 0x50 else None
+        if not ssi.could_start_frame(buf[0], buf[1]):
             return None
-        total = 4 + self._buf[3] + 2
-        if len(self._buf) < total:
-            return None
-        frame = bytes(self._buf[:total])
-        del self._buf[:total]
-        body, crc = frame[2:-2], frame[-2:]
-        if crc != NO_CRC and crc != crc16_ccitt(body).to_bytes(2, "big"):
-            raise ProtocolError(f"response CRC mismatch: {frame.hex(' ')}")
-        return Response(status=frame[2], data=frame[4:-2])
+        need = buf[0] + 2
+        if len(buf) < need:
+            return "wait"
+        try:
+            frame = ssi.decode_frame(bytes(buf[:need]))
+        except ProtocolError:
+            return None                                 # bad checksum: treat as data
+        del buf[:need]
+        return frame
 
     def _take_barcode(self):
         for i, b in enumerate(self._buf):

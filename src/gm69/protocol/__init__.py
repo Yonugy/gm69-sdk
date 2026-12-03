@@ -1,6 +1,6 @@
-"""Wire protocol: framing, CRC, register map and stream parsing. Pure Python, no I/O."""
-from .frame import Command, CmdType, Response, crc16_ccitt
+"""Wire protocol: SSI framing, parameter table and stream parsing. Pure Python, no I/O."""
+from . import params, ssi
 from .parser import ScanResult, StreamParser
-from . import registers
+from .ssi import Frame, Opcode, Param
 
-__all__ = ["Command", "CmdType", "Response", "crc16_ccitt", "ScanResult", "StreamParser", "registers"]
+__all__ = ["params", "ssi", "Frame", "Opcode", "Param", "ScanResult", "StreamParser"]

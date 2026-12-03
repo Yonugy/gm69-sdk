@@ -1,20 +1,21 @@
-"""Provisioning script: configure a scanner and persist to flash.
+"""Configure a scanner and show its settings.
 
-    python configure_scanner.py /dev/ttyACM0
+    python configure_scanner.py COM3            # Windows
+    python configure_scanner.py /dev/ttyACM0    # Linux
+
+Changes are permanent: the scanner keeps them after power-off.
 """
 import sys
 
-from gm69 import AimingMode, LightingMode, ScanMode, Scanner
+from gm69 import DuplicateFilter, LightMode, ReadMode, Scanner, Volume
 
-target = sys.argv[1] if len(sys.argv) > 1 else "/dev/ttyACM0"
-scanner = Scanner(target)
+port = sys.argv[1] if len(sys.argv) > 1 else "/dev/ttyACM0"
 
-with scanner as s:
-    print("before:", s.get_settings())
-    s.set_scan_mode(ScanMode.COMMAND)      # app triggers scans with trigger_scan()
-    s.set_lighting(LightingMode.NORMAL)
-    s.set_aiming(AimingMode.NORMAL)
-    s.set_buzzer(True)
-    s.set_read_timeout(5.0)
-    s.save_settings()                      # survive power cycle
-    print("after: ", s.get_settings())
+with Scanner(port) as s:
+    print("before:", s.read_settings().known())
+    s.set_read_mode(ReadMode.CONTINUOUS)
+    s.set_duplicate_filter(DuplicateFilter.THREE_SECONDS)
+    s.set_illumination(LightMode.AUTO)
+    s.set_aiming(LightMode.ON)
+    s.set_volume(Volume.MEDIUM)
+    print("after: ", s.read_settings().known())

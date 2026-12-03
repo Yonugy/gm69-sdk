@@ -15,8 +15,11 @@ class SerialTransport(Transport):
 
         try:
             self._ser = serial.Serial(self.port, self.baudrate, timeout=0.05, write_timeout=1.0)
-            self._ser.dtr = True   # some USB CDC devices only transmit while DTR is asserted
-            self._ser.rts = True
+            try:  # some USB CDC devices only transmit while DTR is asserted
+                self._ser.dtr = True
+                self._ser.rts = True
+            except (serial.SerialException, OSError):
+                pass  # not supported (e.g. pseudo-terminals)
             self._ser.reset_input_buffer()
         except (serial.SerialException, OSError) as e:
             raise ConnectionError(f"cannot open {self.port}: {e}") from e
@@ -31,6 +34,11 @@ class SerialTransport(Transport):
     @property
     def is_open(self) -> bool:
         return self._ser is not None and self._ser.is_open
+
+    def set_baudrate(self, baudrate: int) -> None:
+        self.baudrate = baudrate
+        if self.is_open:
+            self._ser.baudrate = baudrate
 
     def write(self, data: bytes) -> None:
         if not self.is_open:
