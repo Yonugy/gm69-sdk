@@ -1,6 +1,6 @@
 # gm69-sdk
 
-Python SDK for the **GM69 barcode scanner** (USB virtual COM / UART).
+Python SDK for the **GM69 barcode scanner** (serial / USB virtual COM, Zebra SSI protocol).
 See [docs/API.md](docs/API.md) for the full API reference and
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design.
 
@@ -67,23 +67,24 @@ Create `app.py`:
 
 ```python
 import os
-from gm69 import Scanner, ScanMode, GM69Error
+from gm69 import Scanner, ReadMode, GM69Error
 
-PORT = os.environ.get("GM69_PORT", "/dev/ttyACM0")
+PORT = os.environ.get("GM69_PORT", "/dev/ttyACM0")   # "COM3" on Windows
 
 
 def main():
     try:
         with Scanner(PORT) as scanner:
-            scanner.set_scan_mode(ScanMode.COMMAND)
-            scanner.set_read_timeout(5)
-
-            input("Press Enter to scan...")
-            scanner.trigger_scan()
-            result = scanner.read_barcode(timeout=6)
-            print("Barcode:", result.text if result else "(nothing read)")
+            scanner.set_read_mode(ReadMode.CONTINUOUS)
+            print("Scan barcodes (Ctrl+C to quit)...")
+            while True:
+                result = scanner.read_barcode(timeout=1)
+                if result:
+                    print("Barcode:", result.text)
     except GM69Error as e:
         print("Scanner error:", e)
+    except KeyboardInterrupt:
+        pass
 
 
 if __name__ == "__main__":
@@ -92,6 +93,9 @@ if __name__ == "__main__":
 
 Run it with `python app.py`.
 
+For a complete touch-screen app (code reader + settings screen), see
+[`examples/kiosk_app/`](examples/kiosk_app/README.md).
+
 ### 6. Test your app without the scanner
 
 `SimulatedGM69` behaves like a GM69, so you can run your app's tests on any machine,
@@ -99,18 +103,18 @@ including CI. Pass it to `Scanner` in place of the port:
 
 ```python
 # test_app.py   (pip install pytest, then run: pytest)
-from gm69 import Scanner, ScanMode
+from gm69 import Scanner, ReadMode
 from gm69.transport import SimulatedGM69
 
 
 def test_scan():
-    sim = SimulatedGM69(b"9555123456789")     # barcode returned by trigger_scan()
+    sim = SimulatedGM69(b"9555123456789")      # barcode sent after start_decode()
     with Scanner(transport=sim) as scanner:
-        scanner.set_scan_mode(ScanMode.COMMAND)
-        scanner.trigger_scan()
+        scanner.set_read_mode(ReadMode.HOST)
+        scanner.start_decode()
         assert scanner.read_barcode(timeout=2).text == "9555123456789"
 
-        sim.inject(b"ANOTHER123\r\n")          # simulate a manual scan
+        sim.scan("ANOTHER123")                  # simulate a scan
         assert scanner.read_barcode(timeout=2).text == "ANOTHER123"
 ```
 
@@ -120,19 +124,18 @@ instead of creating one from a hard-coded port.
 ## Usage
 
 ```python
-from gm69 import Scanner, ScanMode, LightingMode
+from gm69 import Scanner, ReadMode, LightMode, Volume, Symbology
 
-with Scanner("/dev/ttyACM0") as s:
-    s.set_scan_mode(ScanMode.COMMAND)
-    s.set_lighting(LightingMode.NORMAL)
-    s.set_buzzer(False)
-    s.set_read_timeout(5)
-    s.save_settings()                     # persist to scanner flash
+with Scanner("/dev/ttyACM0") as s:          # "COM3" on Windows
+    print(s.read_settings().known())        # the scanner's current settings
 
-    s.on_scan(lambda r: print(r.text))    # event style
-    s.trigger_scan()
+    s.set_read_mode(ReadMode.CONTINUOUS)    # every change is permanent
+    s.set_aiming(LightMode.ON)
+    s.set_volume(Volume.LOW)
+    s.set_symbology(Symbology.QR, False)
 
-    r = s.read_barcode(timeout=5)         # or blocking style
+    s.on_scan(lambda r: print(r.text))      # event style
+    r = s.read_barcode(timeout=5)           # or blocking style
 ```
 
 ### API
@@ -141,19 +144,23 @@ Summary below; full parameter types and descriptions are in [docs/API.md](docs/A
 
 | Method | Purpose |
 |---|---|
-| `set_scan_mode(ScanMode)` / `get_scan_mode()` | manual, command, continuous, sensing |
-| `set_lighting(LightingMode)` / `get_lighting()` | normal, always_on, off |
-| `set_aiming(AimingMode)` / `get_aiming()` | normal, always_on, off |
-| `set_buzzer(bool)` / `get_buzzer()` | beep on read |
-| `set_led(bool)` / `get_led()` | LED on read |
-| `set_read_timeout(seconds)` / `get_read_timeout()` | 0–25.5 s, 0 means unlimited |
-| `trigger_scan()` | start a read (command mode) |
-| `save_settings()` | write current settings to flash |
-| `factory_reset()` | restore defaults |
-| `get_settings()` | dict snapshot of all of the above |
-| `on_scan(cb)` / `read_barcode(timeout)` | receive barcodes |
-| `on_disconnect(cb)` | USB unplug notification |
-| `read_register()` / `write_register()` / `update_bits()` | raw access for anything not wrapped |
+| `read_settings()` | all current settings as a `ScannerSettings` |
+| `set_read_mode(ReadMode)` | trigger, hold, continuous, auto-sense, host (touch screen) |
+| `set_duplicate_filter(DuplicateFilter)` | ignore repeats of the same code for a while |
+| `set_scan_timeout(seconds)` | 3, 5, 10, 20 s, or 0 = never |
+| `set_pause_between_reads(s)` / `set_sensitivity()` / `set_autosense_wait(s)` | options per read mode |
+| `set_symbology(Symbology, bool)` | 1D, QR, Data Matrix, PDF417 on/off |
+| `set_illumination(LightMode)` / `set_aiming(LightMode)` | auto, on, off |
+| `set_aimer_blink(bool)` / `set_good_read_led(bool)` | |
+| `set_volume(Volume)` / `set_good_read_beep(bool)` / `set_power_on_beep(bool)` / `set_mute(bool)` | sound |
+| `set_baud_rate(BaudRate)` / `set_setup_barcodes(bool)` / `factory_reset()` | system |
+| `start_decode()` / `stop_decode()` | read on demand (host mode) |
+| `ping()` | is the scanner answering? |
+| `on_scan(cb)` / `read_barcode(timeout)` / `on_disconnect(cb)` | events |
+| `apply(name, value)` / `send_param()` / `request_params()` | generic and raw SSI access |
+
+Every `set_*` returns `True` when the scanner acknowledged the change and `False` when it was sent
+but not confirmed. A rejected change raises `CommandError`.
 
 ## Layout
 
@@ -161,11 +168,15 @@ Summary below; full parameter types and descriptions are in [docs/API.md](docs/A
 src/gm69/
   __init__.py            public API
   scanner.py             Scanner class
-  enums.py               ScanMode, LightingMode, AimingMode
+  settings.py            ScannerSettings + table mapping each setting to its SSI parameter
+  enums.py               ReadMode, LightMode, Volume, Sensitivity, DuplicateFilter, BaudRate, Symbology
   exceptions.py          GM69Error hierarchy
-  protocol/              frame.py, registers.py, parser.py  (pure, no I/O)
+  protocol/              ssi.py (framing), params.py (parameter numbers), parser.py  (pure, no I/O)
   transport/             serial_transport.py, simulator.py
-examples/                configure_scanner.py, listen.py
+examples/
+  kiosk_app/             Tkinter touch-screen app: code reader + settings screen
+  configure_scanner.py, listen.py
+tools/fake_scanner.py    fake GM69 on a pseudo-terminal, for testing without hardware
 deploy/99-gm69.rules     optional udev rule for a stable /dev/gm69 name
 tests/                   pytest suite (no hardware needed)
 ```
@@ -179,6 +190,6 @@ pip install -e '.[dev]'
 pytest
 ```
 
-> **Register map:** addresses in `src/gm69/protocol/registers.py` follow the GM6x
-> family manual and published example frames. Check them against the manual for your
-> GM69 firmware before production.
+> **Protocol:** the GM69 uses Zebra SSI. Parameter numbers in `src/gm69/protocol/params.py`
+> come from the GM69 manual, Appendix 6, and every frame matches the YonuKiosk C app
+> byte for byte. Settings commands have not yet been tested from Python on a real GM69.
