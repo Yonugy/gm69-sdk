@@ -71,25 +71,25 @@ Callbacks run on the reader thread.
 
 ## The sample app (examples/kiosk_app)
 
+The whole app is one file, `kiosk.py`, kept simple on purpose (it is a proof of concept):
+
 ```
-main.py              command line, creates the window
-app.py               KioskApp: switches screens, pumps scanner events every 20 ms
-scanner_service.py   runs the Scanner on a worker thread: reconnects, health checks, jobs
-reader_screen.py     landing screen: scanned code, countdown, touch-screen reading
-settings_screen.py   draws the settings pages, sends changes, shows toasts
-settings_pages.py    WHAT the settings screen shows, as data (add settings here)
-widgets.py           themed touch widgets: segmented buttons, toggles, toast, dialog, scrolling
-theme.py             themes, fonts, screen-size scaling
-config.py            app settings saved as JSON
+constants            port, window size, colours, fonts
+SETTINGS_TABS        what the settings screen shows, as data (add settings here)
+KioskApp
+  threads            run_in_background() for scanner commands, on_ui_thread() to get back
+  connection         connect(), retry every 3 s, lost_connection()
+  reader screen      scanned code, "Scan a barcode", touch-screen reading
+  settings screen    tabs of option buttons, sends each change, shows a toast
 ```
 
-Tkinter is only touched on the main thread. The scanner runs on a worker thread
-(`ScannerService`), and results come back through a queue that the UI reads every 20 ms.
-A slow or silent scanner therefore never freezes the screen.
+Tkinter is only touched on the main thread. Scanner commands run on short background threads,
+and results come back through a queue that the UI reads every 50 ms, so a slow or silent
+scanner never freezes the screen.
 
 ## Testing
 
 * `pytest` runs the SDK tests against `SimulatedGM69` (no hardware).
 * `tools/fake_scanner.py` runs the same simulator on a pseudo-terminal, so apps can be tested
   through the real `SerialTransport` (Linux/macOS).
-* `python examples/kiosk_app/main.py --simulate` runs the app without a scanner (F5 = fake scan).
+* `python examples/kiosk_app/kiosk.py --simulate` runs the app without a scanner (F5 = fake scan).

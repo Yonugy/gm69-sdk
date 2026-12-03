@@ -446,5 +446,5 @@ logging.basicConfig(level=logging.DEBUG, format="%(name)s %(message)s")
   - keep them short
   - don't call `set_*` / `read_settings()` from inside one; they wait for a reply that only the
     reader thread can deliver, so they would time out
-  - for GUIs, hand results to the GUI thread (see `examples/kiosk_app/scanner_service.py`, which
-    runs the scanner on a worker thread and passes events to Tkinter through a queue)
+  - for GUIs, hand results to the GUI thread (see `examples/kiosk_app/kiosk.py`, which passes
+    events to Tkinter through a queue and sends commands from background threads)

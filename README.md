@@ -174,7 +174,7 @@ src/gm69/
   protocol/              ssi.py (framing), params.py (parameter numbers), parser.py  (pure, no I/O)
   transport/             serial_transport.py, simulator.py
 examples/
-  kiosk_app/             Tkinter touch-screen app: code reader + settings screen
+  kiosk_app/kiosk.py     Tkinter touch-screen app (one file): code reader + settings screen
   configure_scanner.py, listen.py
 tools/fake_scanner.py    fake GM69 on a pseudo-terminal, for testing without hardware
 deploy/99-gm69.rules     optional udev rule for a stable /dev/gm69 name
