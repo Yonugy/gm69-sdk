@@ -6,7 +6,7 @@ See [docs/API.md](docs/API.md) for the full API reference and
 
 ## Setting up the SDK in a new Python app
 
-Requirements: Linux, Python 3.8+, `git`, and a GM69 connected over USB.
+Requirements: Linux, Python 3.8+, and a GM69 connected over USB.
 
 ### 1. Create the project and a virtual environment
 
@@ -18,25 +18,9 @@ source .venv/bin/activate
 
 ### 2. Install the SDK
 
-Install straight from GitHub (this also installs `pyserial`):
-
-```bash
-pip install "gm69 @ git+https://github.com/Yonugy/gm69-sdk.git@main"
-```
-
-To pin it so the rest of your team gets the same version, add this line to your app's `requirements.txt`:
-
-```
-gm69 @ git+https://github.com/Yonugy/gm69-sdk.git@main
-```
-
-Then anyone can install it with `pip install -r requirements.txt`. Replace `@main` with a
-tag or commit hash if you want a fixed version.
-
-#### Installing from a local copy (no git, no GitHub access)
-
-Use this when the PC has no `git`, can't reach GitHub, or you got the SDK as a ZIP file or on a
-USB drive. Run every command below with your app's virtual environment active.
+Install the SDK from a local copy of this folder, for example one you got as a ZIP file or on a
+USB drive. Run every command below with your app's virtual environment active. Each option also
+installs `pyserial`.
 
 **Option A – from the SDK folder.** Copy or unzip the SDK folder anywhere on the PC (it is the
 folder that holds `pyproject.toml`). Then point `pip` at that folder:
