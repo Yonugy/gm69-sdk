@@ -33,14 +33,6 @@ gm69 @ git+https://github.com/Yonugy/gm69-sdk.git@main
 Then anyone can install it with `pip install -r requirements.txt`. Replace `@main` with a
 tag or commit hash if you want a fixed version.
 
-*Working on the SDK at the same time?* Clone it next to your app and install it in
-editable mode instead, so changes to the SDK apply immediately:
-
-```bash
-git clone https://github.com/Yonugy/gm69-sdk.git ../gm69-sdk
-pip install -e ../gm69-sdk
-```
-
 #### Installing from a local copy (no git, no GitHub access)
 
 Use this when the PC has no `git`, can't reach GitHub, or you got the SDK as a ZIP file or on a
@@ -239,8 +231,9 @@ tests/                   pytest suite (no hardware needed)
 
 ## Developing the SDK itself
 
+From the SDK folder (the one with `pyproject.toml`):
+
 ```bash
-git clone https://github.com/Yonugy/gm69-sdk.git && cd gm69-sdk
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e '.[dev]'
 pytest
