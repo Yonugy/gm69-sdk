@@ -41,6 +41,62 @@ git clone https://github.com/Yonugy/gm69-sdk.git ../gm69-sdk
 pip install -e ../gm69-sdk
 ```
 
+#### Installing from a local copy (no git, no GitHub access)
+
+Use this when the PC has no `git`, can't reach GitHub, or you got the SDK as a ZIP file or on a
+USB drive. Run every command below with your app's virtual environment active.
+
+**Option A – from the SDK folder.** Copy or unzip the SDK folder anywhere on the PC (it is the
+folder that holds `pyproject.toml`). Then point `pip` at that folder:
+
+```bash
+pip install C:\path\to\gm69-sdk        # Windows
+pip install ~/Downloads/gm69-sdk       # Linux
+```
+
+This copies the SDK into your virtual environment, so you can delete or move the folder
+afterwards. Add `-e` (`pip install -e C:\path\to\gm69-sdk`) to link to the folder instead, so
+changes you make to the SDK apply straight away. With `-e`, keep the folder where it is.
+
+**Option B – from a single wheel file (`.whl`).** This is easier to hand out than a whole folder.
+On a PC that has the SDK folder, build the wheel once:
+
+```bash
+pip install build
+python -m build --wheel C:\path\to\gm69-sdk
+```
+
+This makes `C:\path\to\gm69-sdk\dist\gm69-0.2.0-py3-none-any.whl`. Copy that file to the other PC
+and install it:
+
+```bash
+pip install gm69-0.2.0-py3-none-any.whl
+```
+
+**PC with no internet at all?** Options A and B still download `pyserial` from the internet.
+On a PC that *is* online, put both wheels in one folder:
+
+```bash
+mkdir packages
+copy C:\path\to\gm69-sdk\dist\gm69-0.2.0-py3-none-any.whl packages\     # Linux: cp
+pip download pyserial -d packages
+```
+
+Copy the `packages` folder to the offline PC and install from it only:
+
+```bash
+pip install --no-index --find-links packages gm69
+```
+
+**In `requirements.txt`**, a local copy is written as a path. Use a path relative to the folder
+you run `pip` from, or a full path:
+
+```
+./packages/gm69-0.2.0-py3-none-any.whl
+```
+
+To check that it worked: `python -c "import gm69; print(gm69.__version__)"` should print `0.2.0`.
+
 ### 3. Prepare the scanner and the serial port (one time per machine)
 
 1. **Put the GM69 in USB virtual COM mode.** Out of the box it may act as a USB keyboard.
